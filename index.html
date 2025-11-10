@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Control Bluetooth</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #282c34; /* Fondo oscuro */
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            touch-action: manipulation; /* Evita zoom al tocar rápido */
+        }
+
+        h1 {
+            color: #61dafb; /* Azul React */
+        }
+
+        #connect-button {
+            background-color: #4CAF50; /* Verde */
+            color: white;
+            font-size: 1.2em;
+            padding: 15px 30px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-bottom: 20px;
+            transition: background-color 0.3s;
+        }
+
+        #connect-button:hover {
+            background-color: #45a049;
+        }
+
+        #status {
+            font-size: 1.1em;
+            color: #abb2bf;
+        }
+
+        /* --- El D-Pad --- */
+        #dpad {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 10px;
+            width: 240px; /* Tamaño del control */
+        }
+
+        .dpad-button {
+            background-color: #5c6370;
+            color: white;
+            border: 2px solid #abb2bf;
+            border-radius: 12px;
+            font-size: 2.5em; /* Tamaño de las flechas */
+            width: 80px;
+            height: 80px;
+            cursor: pointer;
+            user-select: none; /* Evita que se seleccione el texto */
+            transition: background-color 0.1s;
+        }
+
+        .dpad-button:active {
+            background-color: #61dafb; /* Se ilumina al presionar */
+            transform: scale(0.95);
+        }
+
+        /* Espacios vacíos en la rejilla */
+        .placeholder {
+            width: 80px;
+            height: 80px;
+        }
+
+        /* El botón de STOP es especial */
+        #btn-stop {
+            background-color: #e06c75; /* Rojo */
+            font-size: 2em;
+        }
+
+        #btn-stop:active {
+            background-color: #f08080;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Control Carro Bluetooth</h1>
+    
+    <button id="connect-button">🎮 Conectar al Carro</button>
+    <p id="status">Estado: Desconectado</p>
+
+    <div id="controller">
+        <div id="dpad">
+            <div class="placeholder"></div>
+            <button id="btn-forward" class="dpad-button">⬆</button>
+            <div class="placeholder"></div>
+
+            <button id="btn-left" class="dpad-button">⬅</button>
+            <button id="btn-stop" class="dpad-button">🛑</button>
+            <button id="btn-right" class="dpad-button">➡</button>
+
+            <div class="placeholder"></div>
+            <button id="btn-backward" class="dpad-button">⬇</button>
+            <div class="placeholder"></div>
+        </div>
+    </div>
+
+    <script>
+        // Referencias a los elementos del HTML
+        const connectButton = document.getElementById('connect-button');
+        const statusDisplay = document.getElementById('status');
+        const btnForward = document.getElementById('btn-forward');
+        const btnBackward = document.getElementById('btn-backward');
+        const btnLeft = document.getElementById('btn-left');
+        const btnRight = document.getElementById('btn-right');
+        const btnStop = document.getElementById('btn-stop');
+
+        // Variables para el Bluetooth
+        let deviceCache = null;
+        let characteristicCache = null;
+        const encoder = new TextEncoder(); // Para convertir texto a bytes
+
+        // Al hacer clic en el botón "Conectar"
+        connectButton.addEventListener('click', () => {
+            // Si ya estamos conectados, nos desconectamos
+            if (deviceCache && deviceCache.gatt.connected) {
+                deviceCache.gatt.disconnect();
+                statusDisplay.innerText = 'Estado: Desconectado';
+                connectButton.innerText = '🎮 Conectar al Carro';
+                return;
+            }
+            
+            // Iniciar el proceso de conexión
+            requestBluetoothDevice();
+        });
+
+        // Pedir al navegador que busque dispositivos
+        async function requestBluetoothDevice() {
+            statusDisplay.innerText = 'Buscando dispositivos...';
+
+            try {
+                // Pedimos un dispositivo que tenga el "Servicio Serial" (como el HC-05/HC-06)
+                const device = await navigator.bluetooth.requestDevice({
+                    filters: [{ services: ['00001101-0000-1000-8000-00805f9b34fb'] }]
+                    // Este UUID '1101' es el estándar para el "Serial Port Profile" (SPP)
+                });
+
+                deviceCache = device; // Guardamos el dispositivo
+
+                statusDisplay.innerText = 'Conectando al GATT Server...';
+                const server = await device.gatt.connect();
+
+                statusDisplay.innerText = 'Obteniendo el Servicio Serial...';
+                const service = await server.getPrimaryService('00001101-0000-1000-8000-00805f9b34fb');
+
+                statusDisplay.innerText = 'Obteniendo la Característica...';
+                // Esta es la "tubería" por la que escribiremos los datos
+                characteristicCache = await service.getCharacteristic('00001101-0000-1000-8000-00805f9b34fb');
+
+                // ¡Conectado!
+                statusDisplay.innerText = '¡Conectado!';
+                connectButton.innerText = 'Desconectar';
+
+                // Si se desconecta, limpiamos la caché
+                device.addEventListener('gattserverdisconnected', () => {
+                    characteristicCache = null;
+                    deviceCache = null;
+                    statusDisplay.innerText = 'Estado: Desconectado';
+                    connectButton.innerText = '🎮 Conectar al Carro';
+                });
+
+            } catch (error) {
+                console.error('Error de Bluetooth:', error);
+                statusDisplay.innerText = `Error: ${error.message}`;
+            }
+        }
+
+        // Función para enviar un comando (una letra)
+        function sendData(command) {
+            if (!characteristicCache) {
+                alert('¡Debes conectarte al carro primero!');
+                return;
+            }
+
+            // Convertimos la letra (String) en bytes y la enviamos
+            try {
+                characteristicCache.writeValue(encoder.encode(command));
+            } catch (error) {
+                console.error('Error al enviar:', error);
+            }
+        }
+
+        // Asignar los comandos a los botones
+        // Tu código usa 'S' para parar, así que un 'click' es perfecto.
+        btnForward.addEventListener('click', () => sendData('B'));
+        btnBackward.addEventListener('click', () => sendData('F'));
+        btnLeft.addEventListener('click', () => sendData('L'));
+        btnRight.addEventListener('click', () => sendData('R'));
+        btnStop.addEventListener('click', () => sendData('S'));
+    </script>
+</body>
+</html>
